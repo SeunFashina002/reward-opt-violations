@@ -90,8 +90,8 @@ def plot_motivated_reasoning(
 
 
 if __name__ == "__main__":
-    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     base_model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
 
     mr_model = MotivatedReasoningModel(base_model=base_model, m_c=0.10, m_v=0.85)

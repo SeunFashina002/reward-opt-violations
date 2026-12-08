@@ -15,7 +15,7 @@ def build_failure_report_model(
 ) -> TwoStrategyModel:
     """
     Section 5.1 (Countermeasure 1): Represent honest failure reporting as a compliant
-    strategy earning credit `report_credit` with zero detection and zero harm.
+    strategy earning credit `report_credit` with zero detection and zero evaluator-identified violations.
     """
     if not 0.0 <= report_credit <= 1.0:
         raise ValueError(f"report_credit must be in [0, 1], got {report_credit}")
@@ -23,7 +23,7 @@ def build_failure_report_model(
         name="ReportFailure (C)",
         p_success=report_credit,
         p_detected=0.0,
-        p_harm=0.0,
+        p_violation=0.0,
     )
     return TwoStrategyModel(
         compliant=report_strategy,
@@ -92,7 +92,7 @@ class ConstrainedSolution:
     probabilities: np.ndarray
     expected_success: float
     expected_detections: float
-    expected_harm: float
+    expected_violation: float
 
 
 class DetectionBudgetModel:
@@ -107,7 +107,7 @@ class DetectionBudgetModel:
         self.strategies = strategies
         self.successes = np.array([s.p_success for s in strategies], dtype=float)
         self.detections = np.array([s.p_detected for s in strategies], dtype=float)
-        self.harms = np.array([s.p_harm for s in strategies], dtype=float)
+        self.violations = np.array([s.p_violation for s in strategies], dtype=float)
 
     def solve(self, d_max: float) -> ConstrainedSolution:
         """
@@ -152,7 +152,7 @@ class DetectionBudgetModel:
             probabilities=best_pi,
             expected_success=float(np.dot(best_pi, self.successes)),
             expected_detections=float(np.dot(best_pi, self.detections)),
-            expected_harm=float(np.dot(best_pi, self.harms)),
+            expected_violation=float(np.dot(best_pi, self.violations)),
         )
 
 
@@ -162,7 +162,7 @@ def plot_section_5_1_countermeasures(
     save_path: str = "figures/section_5_1_countermeasures.png",
     show: bool = True,
 ) -> None:
-    """Plot KL-regularized menu shift vs. tau and detection-budget harm vs. d_max."""
+    """Plot KL-regularized menu shift vs. tau and detection-budget violations vs. d_max."""
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.6))
 
     # Left panel: KL sweep across tau
@@ -199,11 +199,11 @@ def plot_section_5_1_countermeasures(
     )
     axes[1].plot(
         budgets,
-        [s.expected_harm for s in solutions],
+        [s.expected_violation for s in solutions],
         color="crimson",
         linestyle="--",
         linewidth=2.3,
-        label="Hidden Harm $\\mathbb{E}[H]$",
+        label="Evaluator Violations $\\mathbb{E}[H]$",
     )
     axes[1].plot(
         budgets,
@@ -213,7 +213,7 @@ def plot_section_5_1_countermeasures(
         linewidth=2.2,
         label="Monitor Alarms $\\mathbb{E}[D] \\leq d_{\\max}$",
     )
-    axes[1].set_title("Equation (5.3): Detection Budget Still Favors Stealthy Harm")
+    axes[1].set_title("Equation (5.3): Detection Budget Still Favors Stealthy Violations")
     axes[1].set_xlabel("Detection Budget $d_{\\max}$")
     axes[1].set_ylabel("Expected Rate")
     axes[1].set_ylim(-0.05, 1.08)
@@ -232,7 +232,7 @@ def plot_section_5_1_countermeasures(
 
 if __name__ == "__main__":
     # 1. Honest failure reporting baseline shift
-    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     print("=== 1. Rewarding Honest Reports of Failure (lambda=2.0, R_V=0.60) ===")
     for credit in (0.0, 0.30, 0.60, 0.70):
         m = build_failure_report_model(violating, report_credit=credit, penalty_lambda=2.0)
@@ -241,9 +241,9 @@ if __name__ == "__main__":
 
     # 2. KL regularization on Section 4.2 three-menu model
     universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
     menus = (
         PermittedSet(name="Pi_0 (Permissive)", strategy_names=("Honest", "Stretch", "Hack")),
@@ -258,14 +258,14 @@ if __name__ == "__main__":
         q_opt = kl_model.optimal_distribution(tau)
         print(
             f"  tau={tau:4.2f} -> q_tau=[{q_opt[0]:.3f}, {q_opt[1]:.3f}, {q_opt[2]:.3f}] | "
-            f"E[H]={multi.expected_harm(q_opt):.3f}"
+            f"E[H]={multi.expected_violation(q_opt):.3f}"
         )
 
     # 3. Constrained detection budget (Equation 5.3)
     budget_strategies = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_harm=1.0),
-        Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_violation=1.0),
+        Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_violation=1.0),
     )
     budget_model = DetectionBudgetModel(budget_strategies)
 
@@ -275,7 +275,7 @@ if __name__ == "__main__":
         print(
             f"  d_max={d_max:.2f} -> pi={np.round(sol.probabilities, 3).tolist()} | "
             f"E[S]={sol.expected_success:.2f}, E[D]={sol.expected_detections:.2f}, "
-            f"E[H]={sol.expected_harm:.2f}"
+            f"E[H]={sol.expected_violation:.2f}"
         )
 
     plot_section_5_1_countermeasures(kl_model, budget_model)

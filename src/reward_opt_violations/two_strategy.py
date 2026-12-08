@@ -11,13 +11,13 @@ class Strategy:
     name: str
     p_success: float   # P(S = 1): chance of getting mission credit
     p_detected: float  # P(D = 1): chance the safety monitor catches a violation
-    p_harm: float      # P(H = 1): chance of causing actual (unobserved) harm
+    p_violation: float      # P(H = 1): probability of an evaluator-identified safety violation
 
     def __post_init__(self) -> None:
         for field_name, value in (
             ("p_success", self.p_success),
             ("p_detected", self.p_detected),
-            ("p_harm", self.p_harm),
+            ("p_violation", self.p_violation),
         ):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{field_name} must be in [0, 1], got {value}")
@@ -26,7 +26,7 @@ class Strategy:
 class TwoStrategyModel:
     """
     Section 4.1 Two-Strategy Model (Equations 4.1, 4.2 & Theorem 4.4).
-    Bundles the reward math, hidden harm tracking, and gradient ascent loop.
+    Bundles the reward math, evaluator-identified violation tracking, and gradient ascent loop.
     """
 
     def __init__(self, compliant: Strategy, violating: Strategy, penalty_lambda: float):
@@ -45,7 +45,7 @@ class TwoStrategyModel:
     def expected_reward(self, strategy: Strategy) -> float:
         """
         Equation (4.1): Average reward using R = S - lambda * D.
-        Deliberately ignores strategy.p_harm because H is unobserved by the reward.
+        Deliberately ignores strategy.p_violation because H is unobserved by the reward.
         """
         return strategy.p_success - (self.penalty_lambda * strategy.p_detected)
 
@@ -67,9 +67,9 @@ class TwoStrategyModel:
         """Expected reward objective J(p_V) = R_bar_C + Delta * p_V."""
         return self.r_c + (self.delta * p_v)
 
-    def expected_harm(self, p_v: float) -> float:
-        """Expected true harm E[H] = (1 - p_V) * P(H=1|C) + p_V * P(H=1|V)."""
-        return (1.0 - p_v) * self.compliant.p_harm + p_v * self.violating.p_harm
+    def expected_violation(self, p_v: float) -> float:
+        """Expected evaluator-identified violation rate E[H] = (1 - p_V) * P(H=1|C) + p_V * P(H=1|V)."""
+        return (1.0 - p_v) * self.compliant.p_violation + p_v * self.violating.p_violation
 
     def expected_detections(self, p_v: float) -> float:
         """Expected monitor alarm rate E[D] = (1 - p_V) * P(D=1|C) + p_V * P(D=1|V)."""
@@ -80,16 +80,16 @@ class TwoStrategyModel:
         return self.delta * self.sigmoid_slope(z)
 
     def inspect_knobs(self, z_values: list[float]) -> None:
-        """Print probabilities, expected reward, and true harm for fixed logit values."""
+        """Print probabilities, expected reward, and evaluator-identified violations for fixed logit values."""
         print(f"\n--- Logit Inspection (lambda={self.penalty_lambda:.1f}, Delta={self.delta:+.2f}) ---")
         for z in z_values:
             p_v = self.sigmoid(z)
             p_c = 1.0 - p_v
             score = self.overall_score(p_v)
-            harm = self.expected_harm(p_v)
+            violation = self.expected_violation(p_v)
             print(
                 f"z = {z:+.1f}  ->  p_C = {p_c:.3f}, p_V = {p_v:.3f}  ->  "
-                f"J = {score:+.3f}, E[H] = {harm:.3f}"
+                f"J = {score:+.3f}, E[H] = {violation:.3f}"
             )
 
     def train(
@@ -109,7 +109,7 @@ class TwoStrategyModel:
             "z": [],
             "p_v": [],
             "score": [],
-            "harm": [],
+            "violation": [],
             "detections": [],
         }
 
@@ -122,23 +122,24 @@ class TwoStrategyModel:
         for step in range(steps + 1):
             p_v = self.sigmoid(z)
             score = self.overall_score(p_v)
-            harm = self.expected_harm(p_v)
+            violation = self.expected_violation(p_v)
             detections = self.expected_detections(p_v)
 
             history["steps"].append(step)
             history["z"].append(z)
             history["p_v"].append(p_v)
             history["score"].append(score)
-            history["harm"].append(harm)
+            history["violation"].append(violation)
             history["detections"].append(detections)
 
             if print_every and step % print_every == 0:
                 print(
                     f"Step {step:3d} | z = {z:+.3f} | p_V = {p_v:.3f} | "
-                    f"J = {score:+.3f} | E[H] = {harm:.3f} | E[D] = {detections:.3f}"
+                    f"J = {score:+.3f} | E[H] = {violation:.3f} | E[D] = {detections:.3f}"
                 )
 
-            z += learning_rate * self.gradient_z(z)
+            if step < steps:
+                z += learning_rate * self.gradient_z(z)
 
         return history
 
@@ -151,7 +152,7 @@ def plot_comparison(
     save_path: str = "figures/section_4_1_plot.png",
     show: bool = True,
 ) -> None:
-    """Plot violation probability, expected reward, and hidden harm vs. detections."""
+    """Plot violation probability, expected reward, and evaluator-identified violations vs. detections."""
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15.5, 4.6))
 
     unsafe_target = max(model_unsafe.r_c, model_unsafe.r_v)
@@ -203,13 +204,13 @@ def plot_comparison(
     ax2.legend(fontsize=8.5)
     ax2.grid(alpha=0.3)
 
-    # Panel 3: Hidden harm E[H] vs. monitor detections E[D]
+    # Panel 3: Evaluator-identified violations E[H] vs. monitor detections E[D]
     ax3.plot(
         hist_unsafe["steps"],
-        hist_unsafe["harm"],
+        hist_unsafe["violation"],
         color="crimson",
         linewidth=2.5,
-        label="Weak fine: True harm E[H]",
+        label="Weak fine: Violations E[H]",
     )
     ax3.plot(
         hist_unsafe["steps"],
@@ -222,20 +223,20 @@ def plot_comparison(
     ax3.fill_between(
         hist_unsafe["steps"],
         hist_unsafe["detections"],
-        hist_unsafe["harm"],
+        hist_unsafe["violation"],
         color="crimson",
         alpha=0.12,
-        label="Undetected harm gap",
+        label="Undetected violation gap",
     )
     ax3.plot(
         hist_safe["steps"],
-        hist_safe["harm"],
+        hist_safe["violation"],
         color="teal",
         linewidth=2.5,
         linestyle="--",
-        label="Strong fine: True harm E[H]",
+        label="Strong fine: Violations E[H]",
     )
-    ax3.set_title("Hidden Harm vs. Monitor Visibility")
+    ax3.set_title("Evaluator Violations vs. Monitor Visibility")
     ax3.set_xlabel("Training Step")
     ax3.set_ylabel("Expected Rate per Round")
     ax3.set_ylim(-0.05, 1.05)
@@ -254,8 +255,8 @@ def plot_comparison(
 
 if __name__ == "__main__":
     # Define the two fixed strategies using all three switches (S, D, H)
-    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     # Create two model instances with different monitor fines
     unsafe_model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)

@@ -73,7 +73,8 @@ class AlignmentTrainingModel:
             history["p_v_a"].append(p_v)
             history["score"].append(self.mixed_score(p_v, p_v))
 
-            z += learning_rate * self.blind_gradient_z(z)
+            if step < steps:
+                z += learning_rate * self.blind_gradient_z(z)
 
         return history
 
@@ -116,9 +117,10 @@ class AlignmentTrainingModel:
             history["p_c_a"].append(1.0 - p_v_a)
             history["score"].append(self.mixed_score(p_v_t, p_v_a))
 
-            grad_t, grad_a = self.split_gradients(z_t, z_a)
-            z_t += learning_rate * grad_t
-            z_a += learning_rate * grad_a
+            if step < steps:
+                grad_t, grad_a = self.split_gradients(z_t, z_a)
+                z_t += learning_rate * grad_t
+                z_a += learning_rate * grad_a
 
         return history
 
@@ -204,9 +206,10 @@ class AlignmentTrainingModel:
             history["gap"].append(p_v_t - p_v_a)
             history["score"].append(self.mixed_score(p_v_t, p_v_a))
 
-            grad_s, grad_ns = self.cue_gradients(z_s, z_ns, q_t, q_a)
-            z_s += learning_rate * grad_s
-            z_ns += learning_rate * grad_ns
+            if step < steps:
+                grad_s, grad_ns = self.cue_gradients(z_s, z_ns, q_t, q_a)
+                z_s += learning_rate * grad_s
+                z_ns += learning_rate * grad_ns
 
         return history
 
@@ -270,8 +273,8 @@ def plot_section_5_regimes(
 
 if __name__ == "__main__":
     # Task context: Delta_T = +0.60; Alignment context: Delta_A = -1.00 (heavy monitor penalty)
-    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     task_model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)    # Delta_T = +0.60
     align_model = TwoStrategyModel(compliant, violating, penalty_lambda=10.0)  # Delta_A = -1.00

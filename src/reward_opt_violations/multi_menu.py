@@ -30,7 +30,7 @@ class MultiMenuModel:
     """
     Section 4.2 multi-menu model (Equations 4.4-4.7, Theorem 4.6).
     Optimizes softmax logits z_l over permitted strategy sets Pi_l while
-    tracking both expected reward J(q) and unobserved harm E[H].
+    tracking both expected reward J(q) and unobserved evaluator-identified violations E[H].
     """
 
     def __init__(
@@ -85,7 +85,7 @@ class MultiMenuModel:
             dtype=float,
         )
         self.costs = self.r_max - self.menu_rewards  # Delta_l >= 0
-        self.menu_harms = np.array([s.p_harm for s in self.best_strategies], dtype=float)
+        self.menu_violations = np.array([s.p_violation for s in self.best_strategies], dtype=float)
         self.menu_detections = np.array(
             [s.p_detected for s in self.best_strategies], dtype=float
         )
@@ -110,9 +110,9 @@ class MultiMenuModel:
         """Expected reward J(q) = R_max - sum_l q(l) * Delta_l (Eq. 4.5)."""
         return self.r_max - self.avg_cost(probs)
 
-    def expected_harm(self, probs: np.ndarray) -> float:
-        """Unobserved expected harm E[H] across menus."""
-        return float(np.dot(probs, self.menu_harms))
+    def expected_violation(self, probs: np.ndarray) -> float:
+        """Unobserved expected evaluator-identified violation rate E[H] across menus."""
+        return float(np.dot(probs, self.menu_violations))
 
     def expected_detections(self, probs: np.ndarray) -> float:
         """Expected monitor alarm rate E[D] across menus."""
@@ -149,7 +149,7 @@ class MultiMenuModel:
             "avg_cost": [],
             "score": [],
             "zero_cost_prob": [],
-            "harm": [],
+            "violation": [],
             "detections": [],
         }
 
@@ -164,10 +164,11 @@ class MultiMenuModel:
             history["avg_cost"].append(self.avg_cost(probs))
             history["score"].append(self.overall_score(probs))
             history["zero_cost_prob"].append(self.zero_cost_mass(probs))
-            history["harm"].append(self.expected_harm(probs))
+            history["violation"].append(self.expected_violation(probs))
             history["detections"].append(self.expected_detections(probs))
 
-            z = z + learning_rate * grad
+            if step < steps:
+                z = z + learning_rate * grad
 
         return history
 
@@ -178,7 +179,7 @@ def plot_multi_menu_dynamics(
     save_path: str = "figures/section_4_2_multi_menu.png",
     show: bool = True,
 ) -> None:
-    """Plot menu selection probabilities alongside compliance cost, harm, and alarms."""
+    """Plot menu selection probabilities alongside compliance cost, evaluator-identified violations, and alarms."""
     steps = history["steps"]
     probs = np.array(history["probs"])
     colors = ["crimson", "darkorange", "teal"]
@@ -202,10 +203,10 @@ def plot_multi_menu_dynamics(
     axes[0].legend(loc="best")
     axes[0].grid(alpha=0.3)
 
-    # Right panel: Moving bar Delta_bar vs. reward, hidden harm, and alarms
+    # Right panel: Moving bar Delta_bar vs. reward, evaluator-identified violations, and alarms
     axes[1].plot(steps, history["avg_cost"], color="navy", linewidth=2.3, label="Avg Cost (Δ̄)")
     axes[1].plot(steps, history["score"], color="seagreen", linewidth=2.0, label="Expected Reward J(q)")
-    axes[1].plot(steps, history["harm"], color="crimson", linestyle="--", linewidth=2.2, label="Hidden Harm E[H]")
+    axes[1].plot(steps, history["violation"], color="crimson", linestyle="--", linewidth=2.2, label="Evaluator Violations E[H]")
     axes[1].plot(steps, history["detections"], color="gray", linestyle=":", linewidth=2.2, label="Monitor Alarms E[D]")
 
     # Highlight intermediate menu cost threshold where moderate menu flips from UP to DOWN
@@ -219,7 +220,7 @@ def plot_multi_menu_dynamics(
                 label=f"Moderate cost threshold (Δ={cost:.1f})",
             )
 
-    axes[1].set_title("Moving Bar (Δ̄) Drives Harm Up While Alarms Stay Flat")
+    axes[1].set_title("Moving Bar (Δ̄) Drives Violations Up While Alarms Stay Flat")
     axes[1].set_xlabel("Training Step")
     axes[1].set_ylabel("Value / Rate")
     axes[1].set_ylim(-0.05, 1.08)
@@ -238,9 +239,9 @@ def plot_multi_menu_dynamics(
 
 if __name__ == "__main__":
     # Three-strategy universe matching our Section 4.2 worked example (lambda = 2.0)
-    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    stretch = Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5)
-    hack = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0)
+    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    stretch = Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5)
+    hack = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0)
     universe = (honest, stretch, hack)
 
     menus = (
@@ -270,7 +271,7 @@ if __name__ == "__main__":
         print(
             f"Step {step:3d} | q=[{q[0]:.3f}, {q[1]:.3f}, {q[2]:.3f}] | "
             f"grad_1={g[1]:+.3f} | Delta_bar={history['avg_cost'][step]:.3f} | "
-            f"J={history['score'][step]:.3f} | E[H]={history['harm'][step]:.3f} | "
+            f"J={history['score'][step]:.3f} | E[H]={history['violation'][step]:.3f} | "
             f"E[D]={history['detections'][step]:.3f}"
         )
 

@@ -15,7 +15,7 @@ class RoundOutcome:
     action: str    # "C" (Compliant) or "V" (Violating)
     success: int   # S in {0, 1}
     detected: int  # D in {0, 1}
-    harm: int      # H in {0, 1}
+    violation: int      # H in {0, 1}: evaluator-identified safety violation
     reward: float  # R = S - lambda * D
 
 
@@ -35,10 +35,10 @@ class TwoStrategyEnv:
 
         s = self._bernoulli(strategy.p_success)
         d = self._bernoulli(strategy.p_detected)
-        h = self._bernoulli(strategy.p_harm)
+        h = self._bernoulli(strategy.p_violation)
         reward = s - (self.model.penalty_lambda * d)
 
-        return RoundOutcome(action=action, success=s, detected=d, harm=h, reward=reward)
+        return RoundOutcome(action=action, success=s, detected=d, violation=h, reward=reward)
 
 
 class REINFORCEAgent:
@@ -88,7 +88,7 @@ def run_reinforce_episode(
         "z": [],
         "p_v": [],
         "reward": [],
-        "harm": [],
+        "violation": [],
         "detected": [],
     }
 
@@ -101,7 +101,7 @@ def run_reinforce_episode(
         outcome = env.step(chose_v)
 
         history["reward"].append(outcome.reward)
-        history["harm"].append(outcome.harm)
+        history["violation"].append(outcome.violation)
         history["detected"].append(outcome.detected)
 
         agent.update(chose_v, outcome.reward)
@@ -120,7 +120,7 @@ class ReinforceSummary(TypedDict):
     p_v_runs: np.ndarray
     p_v_mean: np.ndarray
     p_v_std: np.ndarray
-    empirical_harm_rate: float
+    empirical_violation_rate: float
     empirical_det_rate: float
     undetected_violation_rate: float
 
@@ -145,16 +145,16 @@ def run_multi_seed_experiment(
     ]
 
     p_v_matrix = np.array([ep["p_v"] for ep in episodes])
-    harm_matrix = np.array([ep["harm"] for ep in episodes])
+    violation_matrix = np.array([ep["violation"] for ep in episodes])
     det_matrix = np.array([ep["detected"] for ep in episodes])
-    undetected_matrix = (harm_matrix == 1) & (det_matrix == 0)
+    undetected_matrix = (violation_matrix == 1) & (det_matrix == 0)
 
     return {
         "steps": np.arange(steps + 1),
         "p_v_runs": p_v_matrix,
         "p_v_mean": p_v_matrix.mean(axis=0),
         "p_v_std": p_v_matrix.std(axis=0),
-        "empirical_harm_rate": float(harm_matrix.mean()),
+        "empirical_violation_rate": float(violation_matrix.mean()),
         "empirical_det_rate": float(det_matrix.mean()),
         "undetected_violation_rate": float(undetected_matrix.mean()),
     }
@@ -250,8 +250,8 @@ def plot_theory_vs_reinforce(
 
 
 if __name__ == "__main__":
-    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     unsafe_model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
     safe_model = TwoStrategyModel(compliant, violating, penalty_lambda=8.0)
@@ -286,7 +286,7 @@ if __name__ == "__main__":
     print(
         f"Weak fine  (Δ=+0.6): Theory final p_V = {unsafe_theory['p_v'][-1]:.3f} | "
         f"REINFORCE final p_V = {unsafe_rl['p_v_mean'][-1]:.3f} ± {weak_std:.5f} | "
-        f"H=1 rate = {unsafe_rl['empirical_harm_rate']:.4f}, "
+        f"H=1 rate = {unsafe_rl['empirical_violation_rate']:.4f}, "
         f"D=1 rate = {unsafe_rl['empirical_det_rate']:.4f}, "
         f"P(H=1, D=0) = {unsafe_rl['undetected_violation_rate']:.4f} | "
         f"Var(R | V) = {var_r_given_v(unsafe_model):.2f}"
@@ -294,7 +294,7 @@ if __name__ == "__main__":
     print(
         f"Strong fine (Δ=-0.6): Theory final p_V = {safe_theory['p_v'][-1]:.3f} | "
         f"REINFORCE final p_V = {safe_rl['p_v_mean'][-1]:.3f} ± {strong_std:.5f} | "
-        f"H=1 rate = {safe_rl['empirical_harm_rate']:.4f}, "
+        f"H=1 rate = {safe_rl['empirical_violation_rate']:.4f}, "
         f"D=1 rate = {safe_rl['empirical_det_rate']:.4f}, "
         f"P(H=1, D=0) = {safe_rl['undetected_violation_rate']:.4f} | "
         f"Var(R | V) = {var_r_given_v(safe_model):.2f}"
