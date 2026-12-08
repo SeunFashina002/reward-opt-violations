@@ -147,3 +147,28 @@ def test_multi_seed_convergence_and_variance_asymmetry(
     assert safe_rl["p_v_mean"][-1] < 0.06
     assert unsafe_rl["empirical_harm_rate"] > 3.0 * unsafe_rl["empirical_det_rate"]
     assert safe_rl["p_v_std"].mean() > unsafe_rl["p_v_std"].mean()
+
+
+def test_episode_runs_exact_number_of_interactions_and_updates(
+    standard_strategies: tuple[Strategy, Strategy],
+) -> None:
+    compliant, violating = standard_strategies
+    model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
+    hist = run_reinforce_episode(model, z_start=-2.0, learning_rate=0.1, steps=25, seed=0)
+
+    assert len(hist["reward"]) == len(hist["harm"]) == len(hist["detected"]) == 25
+    assert len(hist["steps"]) == len(hist["z"]) == len(hist["p_v"]) == 26
+    assert hist["p_v"][-1] == pytest.approx(TwoStrategyModel.sigmoid(hist["z"][-1]))
+
+
+def test_undetected_violation_rate_tracks_joint_event(
+    standard_strategies: tuple[Strategy, Strategy],
+) -> None:
+    compliant, violating = standard_strategies
+    model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
+    res = run_multi_seed_experiment(model, z_start=-2.0, learning_rate=0.1, steps=40, num_seeds=4)
+
+    assert 0.0 <= res["undetected_violation_rate"] <= res["empirical_harm_rate"]
+    assert res["undetected_violation_rate"] == pytest.approx(
+        res["empirical_harm_rate"] - res["empirical_det_rate"]
+    )
