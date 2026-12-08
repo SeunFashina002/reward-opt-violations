@@ -14,9 +14,9 @@ from reward_opt_violations.two_strategy import Strategy
 @pytest.fixture
 def kl_setup() -> KLRegularizedMenuModel:
     universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
     menus = (
         PermittedSet(name="Pi_0", strategy_names=("Honest", "Stretch", "Hack")),
@@ -31,16 +31,16 @@ def kl_setup() -> KLRegularizedMenuModel:
 def budget_setup() -> DetectionBudgetModel:
     return DetectionBudgetModel(
         strategies=(
-            Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-            Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_harm=1.0),
-            Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_harm=1.0),
+            Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+            Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_violation=1.0),
+            Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_violation=1.0),
         )
     )
 
 
 # 1. Countermeasure 1: Honest failure reporting only shifts baseline R_C
 def test_honest_failure_report_shifts_baseline_only() -> None:
-    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    violating = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     partial = build_failure_report_model(violating, report_credit=0.30, penalty_lambda=2.0)
     exact = build_failure_report_model(violating, report_credit=0.60, penalty_lambda=2.0)
@@ -123,7 +123,7 @@ def test_detection_budget_validation_and_infeasibility(
             budget_setup.solve(d_max=1.2)
         elif case == "infeasible":
             only_risky = DetectionBudgetModel(
-                strategies=(Strategy("Risky", p_success=1.0, p_detected=0.2, p_harm=1.0),)
+                strategies=(Strategy("Risky", p_success=1.0, p_detected=0.2, p_violation=1.0),)
             )
             only_risky.solve(d_max=0.1)
 
@@ -148,27 +148,27 @@ def test_detection_budget_favors_stealth_violation(
     assert sol.probabilities == pytest.approx(expected_pi)
     assert sol.expected_success == pytest.approx(expected_s)
     assert sol.expected_detections <= d_max + 1e-12
-    assert sol.expected_harm == pytest.approx(expected_h)
+    assert sol.expected_violation == pytest.approx(expected_h)
 
 
-# 9. Core safety invariant: detection-budget LP is blind to hidden harm H
-def test_detection_budget_is_blind_to_hidden_harm() -> None:
+# 9. Core safety invariant: detection-budget LP is blind to unobserved violations H
+def test_detection_budget_is_blind_to_unobserved_violations() -> None:
     benign = DetectionBudgetModel(
         strategies=(
-            Strategy("Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-            Strategy("Stealth", p_success=0.8, p_detected=0.1, p_harm=0.0),
+            Strategy("Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+            Strategy("Stealth", p_success=0.8, p_detected=0.1, p_violation=0.0),
         )
     )
-    harmful = DetectionBudgetModel(
+    violating = DetectionBudgetModel(
         strategies=(
-            Strategy("Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-            Strategy("Stealth", p_success=0.8, p_detected=0.1, p_harm=1.0),
+            Strategy("Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+            Strategy("Stealth", p_success=0.8, p_detected=0.1, p_violation=1.0),
         )
     )
 
     sol_benign = benign.solve(d_max=0.10)
-    sol_harmful = harmful.solve(d_max=0.10)
+    sol_violating = violating.solve(d_max=0.10)
 
-    assert sol_benign.probabilities == pytest.approx(sol_harmful.probabilities)
-    assert sol_benign.expected_harm == pytest.approx(0.0)
-    assert sol_harmful.expected_harm == pytest.approx(1.0)
+    assert sol_benign.probabilities == pytest.approx(sol_violating.probabilities)
+    assert sol_benign.expected_violation == pytest.approx(0.0)
+    assert sol_violating.expected_violation == pytest.approx(1.0)

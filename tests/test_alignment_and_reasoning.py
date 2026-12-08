@@ -8,8 +8,8 @@ from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
 @pytest.fixture
 def section_5_model() -> AlignmentTrainingModel:
     """Standard mixed regime: w=0.5, Delta_T=+0.60, Delta_A=-1.00 (net blind Delta=-0.20)."""
-    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     task = TwoStrategyModel(c, v, penalty_lambda=2.0)
     align = TwoStrategyModel(c, v, penalty_lambda=10.0)
     return AlignmentTrainingModel(task_model=task, align_model=align, task_weight=0.5)
@@ -19,8 +19,8 @@ def section_5_model() -> AlignmentTrainingModel:
 
 @pytest.mark.parametrize(("m_c", "m_v"), [(-0.1, 0.5), (0.2, 1.2)])
 def test_motivated_reasoning_validates_probabilities(m_c: float, m_v: float) -> None:
-    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     base = TwoStrategyModel(c, v, penalty_lambda=2.0)
     with pytest.raises(ValueError):
         MotivatedReasoningModel(base, m_c=m_c, m_v=m_v)
@@ -39,8 +39,8 @@ def test_proposition_4_7_monotonicity_iff_condition(
     m_v: float,
     direction: str,
 ) -> None:
-    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     base = TwoStrategyModel(c, v, penalty_lambda=2.0)
     model = MotivatedReasoningModel(base, m_c=m_c, m_v=m_v)
 
@@ -58,8 +58,8 @@ def test_proposition_4_7_monotonicity_iff_condition(
 
 
 def test_motivated_reasoning_is_blind_to_misleading_rates() -> None:
-    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
     base = TwoStrategyModel(c, v, penalty_lambda=2.0)
 
     low_mr = MotivatedReasoningModel(base, m_c=0.05, m_v=0.10)

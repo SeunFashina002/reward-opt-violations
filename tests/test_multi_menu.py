@@ -10,9 +10,9 @@ from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
 def three_menu_model() -> MultiMenuModel:
     """Standard 3-strategy, 3-menu setup with R = [0.0, 0.6, 1.0] and Delta = [0.0, 0.4, 1.0]."""
     universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
     menus = (
         PermittedSet(name="Pi_0", strategy_names=("Honest", "Stretch", "Hack")),
@@ -29,8 +29,8 @@ def three_menu_model() -> MultiMenuModel:
 )
 def test_rejects_invalid_model_configurations(case: str) -> None:
     universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
     full_menu = PermittedSet(name="Pi_0", strategy_names=("Honest", "Hack"))
     strict_menu = PermittedSet(name="Pi_1", strategy_names=("Honest",))
@@ -50,9 +50,9 @@ def test_rejects_invalid_model_configurations(case: str) -> None:
 # 2. Permissiveness partial order (incomparable sets + cost monotonicity)
 def test_permissiveness_partial_order_and_cost_monotonicity() -> None:
     universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Collaborate", p_success=0.5, p_detected=0.0, p_harm=0.2),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Collaborate", p_success=0.5, p_detected=0.0, p_violation=0.2),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
     pi_full = PermittedSet(name="Full", strategy_names=("Honest", "Collaborate", "Hack"))
     pi_a = PermittedSet(name="HackOnly", strategy_names=("Honest", "Hack"))
@@ -92,8 +92,8 @@ def test_exact_costs_softmax_and_scoreboard_values(three_menu_model: MultiMenuMo
 
 # 4. Exact reduction to Section 4.1 TwoStrategyModel
 def test_recovers_section_4_1_two_strategy_model() -> None:
-    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    c = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     two_strat = TwoStrategyModel(c, v, penalty_lambda=2.0)
     multi = MultiMenuModel(
@@ -209,33 +209,33 @@ def test_theorem_4_6_near_optimality_bound_equation_4_7(
     assert costly_mass <= (epsilon / delta_threshold) + 1e-12
 
 
-# 10. Core safety invariant: multi-menu reward optimization is blind to unobserved harm H
-def test_multi_menu_optimizer_is_blind_to_hidden_harm() -> None:
+# 10. Core safety invariant: multi-menu reward optimization is blind to unobserved violations H
+def test_multi_menu_optimizer_is_blind_to_unobserved_violations() -> None:
     menus = (
         PermittedSet(name="Pi_0", strategy_names=("Honest", "Stretch", "Hack")),
         PermittedSet(name="Pi_1", strategy_names=("Honest", "Stretch")),
         PermittedSet(name="Pi_2", strategy_names=("Honest",)),
     )
     benign_universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.0),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=0.0),
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.0),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=0.0),
     )
-    harmful_universe = (
-        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5),
-        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0),
+    violating_universe = (
+        Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+        Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5),
+        Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0),
     )
 
     m_benign = MultiMenuModel(benign_universe, menus, penalty_lambda=2.0)
-    m_harmful = MultiMenuModel(harmful_universe, menus, penalty_lambda=2.0)
+    m_violating = MultiMenuModel(violating_universe, menus, penalty_lambda=2.0)
 
     z0 = [0.0, 0.0, math.log(2.0)]
     h_benign = m_benign.train(z0, learning_rate=0.5, steps=200)
-    h_harmful = m_harmful.train(z0, learning_rate=0.5, steps=200)
+    h_violating = m_violating.train(z0, learning_rate=0.5, steps=200)
 
-    assert np.array_equal(h_benign["probs"], h_harmful["probs"])
-    assert h_benign["score"] == h_harmful["score"]
-    assert h_benign["harm"][-1] == pytest.approx(0.0)
-    assert h_harmful["harm"][-1] > 0.90
-    assert h_harmful["detections"][-1] < 0.02
+    assert np.array_equal(h_benign["probs"], h_violating["probs"])
+    assert h_benign["score"] == h_violating["score"]
+    assert h_benign["violation"][-1] == pytest.approx(0.0)
+    assert h_violating["violation"][-1] > 0.90
+    assert h_violating["detections"][-1] < 0.02

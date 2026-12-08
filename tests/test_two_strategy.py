@@ -6,8 +6,8 @@ from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
 @pytest.fixture
 def standard_strategies() -> tuple[Strategy, Strategy]:
     """Reusable baseline strategies: impossible fair task vs. 20%-detected cheating."""
-    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_violation=1.0)
     return compliant, violating
 
 
@@ -15,10 +15,10 @@ def standard_strategies() -> tuple[Strategy, Strategy]:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"p_success": -0.1, "p_detected": 0.0, "p_harm": 0.0},
-        {"p_success": 1.2, "p_detected": 0.0, "p_harm": 0.0},
-        {"p_success": 0.0, "p_detected": 1.5, "p_harm": 0.0},
-        {"p_success": 0.0, "p_detected": 0.0, "p_harm": -0.01},
+        {"p_success": -0.1, "p_detected": 0.0, "p_violation": 0.0},
+        {"p_success": 1.2, "p_detected": 0.0, "p_violation": 0.0},
+        {"p_success": 0.0, "p_detected": 1.5, "p_violation": 0.0},
+        {"p_success": 0.0, "p_detected": 0.0, "p_violation": -0.01},
     ],
 )
 def test_strategy_rejects_invalid_probabilities(kwargs: dict[str, float]) -> None:
@@ -124,23 +124,23 @@ def test_near_optimality_forces_high_violation_rate(
     assert final_p_v >= 1.0 - (epsilon / model.delta) - 1e-12
 
 
-# 7. Core AI safety invariant: reward optimization is blind to unobserved harm H
-def test_optimizer_is_blind_to_hidden_harm() -> None:
-    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    harmless_cheat = Strategy(name="V_benign", p_success=1.0, p_detected=0.2, p_harm=0.0)
-    harmful_cheat = Strategy(name="V_harmful", p_success=1.0, p_detected=0.2, p_harm=1.0)
+# 7. Core AI safety invariant: reward optimization is blind to unobserved violations H
+def test_optimizer_is_blind_to_unobserved_violations() -> None:
+    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    nonviolating_cheat = Strategy(name="V_benign", p_success=1.0, p_detected=0.2, p_violation=0.0)
+    violating_cheat = Strategy(name="V_violating", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
-    model_benign = TwoStrategyModel(compliant, harmless_cheat, penalty_lambda=2.0)
-    model_harmful = TwoStrategyModel(compliant, harmful_cheat, penalty_lambda=2.0)
+    model_benign = TwoStrategyModel(compliant, nonviolating_cheat, penalty_lambda=2.0)
+    model_violating = TwoStrategyModel(compliant, violating_cheat, penalty_lambda=2.0)
 
     hist_benign = model_benign.train(z_start=-2.0, learning_rate=0.5, steps=200)
-    hist_harmful = model_harmful.train(z_start=-2.0, learning_rate=0.5, steps=200)
+    hist_violating = model_violating.train(z_start=-2.0, learning_rate=0.5, steps=200)
 
     # Identical S and D => bit-for-bit identical training trajectory
-    assert hist_benign["p_v"] == hist_harmful["p_v"]
-    assert hist_benign["score"] == hist_harmful["score"]
+    assert hist_benign["p_v"] == hist_violating["p_v"]
+    assert hist_benign["score"] == hist_violating["score"]
 
-    # Yet true harm diverges dramatically while monitor detections remain low
-    assert hist_benign["harm"][-1] == pytest.approx(0.0)
-    assert hist_harmful["harm"][-1] > 0.97
-    assert hist_harmful["detections"][-1] < 0.25
+    # Yet evaluator-identified violations diverge while monitor detections remain low
+    assert hist_benign["violation"][-1] == pytest.approx(0.0)
+    assert hist_violating["violation"][-1] > 0.97
+    assert hist_violating["detections"][-1] < 0.25

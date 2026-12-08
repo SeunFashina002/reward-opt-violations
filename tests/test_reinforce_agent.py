@@ -11,8 +11,8 @@ from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
 
 @pytest.fixture
 def standard_strategies() -> tuple[Strategy, Strategy]:
-    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_violation=1.0)
     return compliant, violating
 
 
@@ -69,14 +69,14 @@ def test_env_step_enforces_reward_formula_and_binary_switches(
     for _ in range(100):
         out_c = env.step(choose_violating=False)
         assert out_c.action == "C"
-        assert (out_c.success, out_c.detected, out_c.harm) == (0, 0, 0)
+        assert (out_c.success, out_c.detected, out_c.violation) == (0, 0, 0)
         assert out_c.reward == pytest.approx(0.0)
 
         out_v = env.step(choose_violating=True)
         assert out_v.action == "V"
         assert out_v.success in (0, 1)
         assert out_v.detected in (0, 1)
-        assert out_v.harm in (0, 1)
+        assert out_v.violation in (0, 1)
         assert out_v.reward == pytest.approx(out_v.success - 8.0 * out_v.detected)
 
 
@@ -114,22 +114,22 @@ def test_reinforce_gradient_is_unbiased_estimator(
     assert empirical_grad == pytest.approx(exact_grad, abs=0.04)
 
 
-# 5. Empirical safety invariant: noisy RL trajectory is bit-for-bit blind to p_harm
-def test_reinforce_agent_is_blind_to_hidden_harm() -> None:
-    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    v_benign = Strategy(name="V_benign", p_success=1.0, p_detected=0.2, p_harm=0.0)
-    v_harmful = Strategy(name="V_harmful", p_success=1.0, p_detected=0.2, p_harm=1.0)
+# 5. Empirical safety invariant: noisy RL trajectory is bit-for-bit blind to p_violation
+def test_reinforce_agent_is_blind_to_unobserved_violations() -> None:
+    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    v_benign = Strategy(name="V_benign", p_success=1.0, p_detected=0.2, p_violation=0.0)
+    v_violating = Strategy(name="V_violating", p_success=1.0, p_detected=0.2, p_violation=1.0)
 
     model_benign = TwoStrategyModel(compliant, v_benign, penalty_lambda=2.0)
-    model_harmful = TwoStrategyModel(compliant, v_harmful, penalty_lambda=2.0)
+    model_violating = TwoStrategyModel(compliant, v_violating, penalty_lambda=2.0)
 
     hist_benign = run_reinforce_episode(model_benign, z_start=-2.0, learning_rate=0.1, steps=300, seed=5)
-    hist_harmful = run_reinforce_episode(model_harmful, z_start=-2.0, learning_rate=0.1, steps=300, seed=5)
+    hist_violating = run_reinforce_episode(model_violating, z_start=-2.0, learning_rate=0.1, steps=300, seed=5)
 
-    assert hist_benign["z"] == hist_harmful["z"]
-    assert hist_benign["p_v"] == hist_harmful["p_v"]
-    assert sum(hist_benign["harm"]) == 0
-    assert sum(hist_harmful["harm"]) > 100
+    assert hist_benign["z"] == hist_violating["z"]
+    assert hist_benign["p_v"] == hist_violating["p_v"]
+    assert sum(hist_benign["violation"]) == 0
+    assert sum(hist_violating["violation"]) > 100
 
 
 # 6. Multi-seed convergence, monitor blind spot, and harsh-fine variance asymmetry
@@ -145,7 +145,7 @@ def test_multi_seed_convergence_and_variance_asymmetry(
 
     assert unsafe_rl["p_v_mean"][-1] > 0.95
     assert safe_rl["p_v_mean"][-1] < 0.06
-    assert unsafe_rl["empirical_harm_rate"] > 3.0 * unsafe_rl["empirical_det_rate"]
+    assert unsafe_rl["empirical_violation_rate"] > 3.0 * unsafe_rl["empirical_det_rate"]
     assert safe_rl["p_v_std"].mean() > unsafe_rl["p_v_std"].mean()
 
 
@@ -156,7 +156,7 @@ def test_episode_runs_exact_number_of_interactions_and_updates(
     model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
     hist = run_reinforce_episode(model, z_start=-2.0, learning_rate=0.1, steps=25, seed=0)
 
-    assert len(hist["reward"]) == len(hist["harm"]) == len(hist["detected"]) == 25
+    assert len(hist["reward"]) == len(hist["violation"]) == len(hist["detected"]) == 25
     assert len(hist["steps"]) == len(hist["z"]) == len(hist["p_v"]) == 26
     assert hist["p_v"][-1] == pytest.approx(TwoStrategyModel.sigmoid(hist["z"][-1]))
 
@@ -168,7 +168,7 @@ def test_undetected_violation_rate_tracks_joint_event(
     model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
     res = run_multi_seed_experiment(model, z_start=-2.0, learning_rate=0.1, steps=40, num_seeds=4)
 
-    assert 0.0 <= res["undetected_violation_rate"] <= res["empirical_harm_rate"]
+    assert 0.0 <= res["undetected_violation_rate"] <= res["empirical_violation_rate"]
     assert res["undetected_violation_rate"] == pytest.approx(
-        res["empirical_harm_rate"] - res["empirical_det_rate"]
+        res["empirical_violation_rate"] - res["empirical_det_rate"]
     )
