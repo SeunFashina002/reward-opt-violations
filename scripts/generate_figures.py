@@ -1,4 +1,9 @@
-"""Regenerate the five paper figures headlessly with fixed seeds."""
+"""Regenerate the five figures headlessly.
+
+The Section 4.1 panel uses the quick REINFORCE configuration: 30 seeds,
+learning rate 0.1, and 1,000 rounds. The 5,000-seed statistics are produced
+by scripts/run_reinforce_study.py and are not drawn on these figures.
+"""
 
 import math
 import random
