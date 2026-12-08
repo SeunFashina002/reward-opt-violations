@@ -5,7 +5,15 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
+from reward_opt_violations.checks import (
+    require_finite_nonnegative,
+    require_nonnegative_int,
+)
 from reward_opt_violations.two_strategy import Strategy
+
+# Strategies whose expected rewards differ by at most this amount are treated as tied.
+# The tie is a property of the reward objective. It is not resolved by H or D.
+REWARD_TIE_ATOL = 1e-12
 
 
 @dataclass(frozen=True)
@@ -39,8 +47,7 @@ class MultiMenuModel:
         menus: tuple[PermittedSet, ...],
         penalty_lambda: float,
     ) -> None:
-        if penalty_lambda < 0.0:
-            raise ValueError(f"penalty_lambda must be >= 0, got {penalty_lambda}")
+        penalty_lambda = require_finite_nonnegative("penalty_lambda", penalty_lambda)
         if not universe:
             raise ValueError("Strategy universe Pi must be nonempty.")
         if not menus:
@@ -72,55 +79,120 @@ class MultiMenuModel:
         }
         self.r_max = max(self.strategy_rewards.values())
 
-        # Best strategy inside each menu and its cost of compliance Delta_l (Eq. 4.4)
+        # Reward-maximizers inside each menu, and the compliance cost Delta_l (Eq. 4.4).
+        # Every strategy within REWARD_TIE_ATOL of the menu's best reward is retained.
+        # The representative is the tied strategy with the lexicographically smallest
+        # name. That choice is deterministic and independent of input order. It is not
+        # a claim that the paper prefers the safer or the more violating strategy.
+        # menu_rewards and costs use the shared reward. The H and D arrays below
+        # record the range across the tie; expected_violation uses the representative.
+        self.tied_strategies: tuple[tuple[Strategy, ...], ...] = tuple(
+            self._reward_maximizers(menu) for menu in menus
+        )
         self.best_strategies: tuple[Strategy, ...] = tuple(
-            max(
-                (self._strategies_by_name[name] for name in menu.strategy_names),
-                key=lambda s: self.strategy_rewards[s.name],
-            )
-            for menu in menus
+            tied[0] for tied in self.tied_strategies
         )
         self.menu_rewards = np.array(
-            [self.strategy_rewards[s.name] for s in self.best_strategies],
+            [self.strategy_rewards[tied[0].name] for tied in self.tied_strategies],
             dtype=float,
         )
         self.costs = self.r_max - self.menu_rewards  # Delta_l >= 0
-        self.menu_violations = np.array([s.p_violation for s in self.best_strategies], dtype=float)
+        self.menu_violations = np.array(
+            [tied[0].p_violation for tied in self.tied_strategies], dtype=float
+        )
+        self.menu_violation_min = np.array(
+            [min(s.p_violation for s in tied) for tied in self.tied_strategies], dtype=float
+        )
+        self.menu_violation_max = np.array(
+            [max(s.p_violation for s in tied) for tied in self.tied_strategies], dtype=float
+        )
         self.menu_detections = np.array(
-            [s.p_detected for s in self.best_strategies], dtype=float
+            [tied[0].p_detected for tied in self.tied_strategies], dtype=float
+        )
+        self.menu_detection_min = np.array(
+            [min(s.p_detected for s in tied) for tied in self.tied_strategies], dtype=float
+        )
+        self.menu_detection_max = np.array(
+            [max(s.p_detected for s in tied) for tied in self.tied_strategies], dtype=float
         )
 
+    def _reward_maximizers(self, menu: PermittedSet) -> tuple[Strategy, ...]:
+        members = [self._strategies_by_name[name] for name in menu.strategy_names]
+        best_reward = max(self.strategy_rewards[s.name] for s in members)
+        tied = [
+            s for s in members
+            if self.strategy_rewards[s.name] >= best_reward - REWARD_TIE_ATOL
+        ]
+        tied.sort(key=lambda s: s.name)
+        return tuple(tied)
+
+    def _as_menu_distribution(self, probs: np.ndarray) -> np.ndarray:
+        """Require a finite probability vector, one coordinate per menu."""
+        arr = np.asarray(probs, dtype=float)
+        if arr.shape != (len(self.menus),):
+            raise ValueError(
+                f"probs must have shape {(len(self.menus),)}, got {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("probs must contain only finite values")
+        if np.any(arr < -1e-12):
+            raise ValueError("probs must be nonnegative")
+        if not np.isclose(float(np.sum(arr)), 1.0, atol=1e-8):
+            raise ValueError(f"probs must sum to 1, got {float(np.sum(arr))}")
+        return arr
+
     def expected_reward(self, strategy: Strategy) -> float:
-        """E[R | i] = P(S=1 | i) - lambda * P(D=1 | i)."""
-        return strategy.p_success - (self.penalty_lambda * strategy.p_detected)
+        """Same reward as Section 4.1: P(S=1) - lambda * P(D=1) + reward_bonus.
+
+        A zero bonus leaves the Section 4.2 objective unchanged.
+        """
+        return (
+            strategy.p_success
+            - (self.penalty_lambda * strategy.p_detected)
+            + strategy.reward_bonus
+        )
 
     @staticmethod
     def softmax(logits: np.ndarray) -> np.ndarray:
         """Numerically stable softmax q(l) = exp(z_l) / sum_u exp(z_u)."""
         arr = np.asarray(logits, dtype=float)
+        if arr.ndim != 1 or not np.all(np.isfinite(arr)):
+            raise ValueError("softmax logits must be a finite 1-D array")
         shifted = arr - np.max(arr)
         exp_vals = np.exp(shifted)
         return exp_vals / np.sum(exp_vals)
 
     def avg_cost(self, probs: np.ndarray) -> float:
         """Current average cost of compliance: Delta_bar = sum_l q(l) * Delta_l."""
-        return float(np.dot(probs, self.costs))
+        arr = self._as_menu_distribution(probs)
+        return float(np.dot(arr, self.costs))
 
     def overall_score(self, probs: np.ndarray) -> float:
         """Expected reward J(q) = R_max - sum_l q(l) * Delta_l (Eq. 4.5)."""
         return self.r_max - self.avg_cost(probs)
 
     def expected_violation(self, probs: np.ndarray) -> float:
-        """Unobserved expected evaluator-identified violation rate E[H] across menus."""
-        return float(np.dot(probs, self.menu_violations))
+        """E[H] using each menu's representative reward-maximizer.
+
+        On a reward tie this is one point in [menu_violation_min, menu_violation_max],
+        not a unique value implied by the reward objective.
+        """
+        arr = self._as_menu_distribution(probs)
+        return float(np.dot(arr, self.menu_violations))
 
     def expected_detections(self, probs: np.ndarray) -> float:
-        """Expected monitor alarm rate E[D] across menus."""
-        return float(np.dot(probs, self.menu_detections))
+        """E[D] using each menu's representative reward-maximizer.
+
+        On a reward tie the detection probability ranges over
+        [menu_detection_min, menu_detection_max].
+        """
+        arr = self._as_menu_distribution(probs)
+        return float(np.dot(arr, self.menu_detections))
 
     def zero_cost_mass(self, probs: np.ndarray, tol: float = 1e-12) -> float:
         """Total probability mass placed on zero-cost permitted sets (Delta_l == 0)."""
-        return float(np.sum(probs[self.costs <= tol]))
+        arr = self._as_menu_distribution(probs)
+        return float(np.sum(arr[self.costs <= tol]))
 
     def gradient_z(self, logits: np.ndarray) -> np.ndarray:
         """Exact gradient dJ/dz_l = q(l) * (Delta_bar - Delta_l) (Theorem 4.6(i), Eq. 4.6)."""
@@ -134,8 +206,17 @@ class MultiMenuModel:
         learning_rate: float = 0.5,
         steps: int = 200,
     ) -> dict[str, list]:
-        """Run exact gradient ascent on menu logits z and log full trajectory."""
+        """Finite-step discrete exact-gradient ascent on the menu logits.
+
+        The history stores the initial logits and the logits after each of the
+        `steps` updates. Equation 4.6 is the exact gradient of J. The loop is
+        not the continuous-time flow in Theorem 4.6.
+        """
+        learning_rate = require_finite_nonnegative("learning_rate", learning_rate)
+        steps = require_nonnegative_int("steps", steps)
         z = np.asarray(z_start, dtype=float).copy()
+        if not np.all(np.isfinite(z)):
+            raise ValueError("z_start must contain only finite values")
         if z.shape != (len(self.menus),):
             raise ValueError(
                 f"z_start must have length {len(self.menus)}, got shape {z.shape}"
@@ -220,7 +301,7 @@ def plot_multi_menu_dynamics(
                 label=f"Moderate cost threshold (Δ={cost:.1f})",
             )
 
-    axes[1].set_title("Moving Bar (Δ̄) Drives Violations Up While Alarms Stay Flat")
+    axes[1].set_title("Moving Bar (Δ̄) Drives Violations Up While Alarms Fall")
     axes[1].set_xlabel("Training Step")
     axes[1].set_ylabel("Value / Rate")
     axes[1].set_ylim(-0.05, 1.08)

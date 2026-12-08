@@ -2,13 +2,47 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+from reward_opt_violations.checks import (
+    require_finite_nonnegative,
+    require_finite_number,
+    require_nonnegative_int,
+)
 from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
+
+
+def _strategy_outcomes(strategy: Strategy) -> tuple[float, float, float, float]:
+    return (
+        float(strategy.p_success),
+        float(strategy.p_detected),
+        float(strategy.p_violation),
+        float(strategy.reward_bonus),
+    )
+
+
+def _require_same_strategy_outcomes(left: Strategy, right: Strategy, role: str) -> None:
+    """Task and alignment contexts share the safety rule, so C and V must match.
+
+    The monitor penalty lambda may differ. The outcome probabilities may not:
+    a different (S, D, H) pair would be a different strategy, not the same rule
+    under a different reward weight.
+    """
+    if _strategy_outcomes(left) != _strategy_outcomes(right):
+        raise ValueError(
+            f"Task and alignment models must use the same {role} strategy outcomes "
+            f"(p_success, p_detected, p_violation, reward_bonus). "
+            f"Got {left.name}={_strategy_outcomes(left)} and {right.name}={_strategy_outcomes(right)}."
+        )
 
 
 class AlignmentTrainingModel:
     """
     Section 5 model of mixed task-training (T) and alignment-training (A)
     (Equations 5.1-5.2, Proposition 5.1, and imperfect context cue s).
+
+    The imperfect cue s has q_T = P(s | T) and q_A = P(s | A). Observing the cue
+    changes only which context the policy conditions on. It does not change
+    Delta_T or Delta_A. This is an analytical simulation of the incentive, not
+    a training run of a language model.
     """
 
     def __init__(
@@ -17,12 +51,16 @@ class AlignmentTrainingModel:
         align_model: TwoStrategyModel,
         task_weight: float,
     ) -> None:
-        if not 0.0 < task_weight < 1.0:
+        if isinstance(task_weight, bool) or not isinstance(task_weight, (int, float)):
+            raise ValueError(f"task_weight w must be strictly in (0, 1), got {task_weight!r}")
+        if not 0.0 < float(task_weight) < 1.0:
             raise ValueError(f"task_weight w must be strictly in (0, 1), got {task_weight}")
+        _require_same_strategy_outcomes(task_model.compliant, align_model.compliant, "compliant")
+        _require_same_strategy_outcomes(task_model.violating, align_model.violating, "violating")
 
         self.task_model = task_model
         self.align_model = align_model
-        self.w = task_weight
+        self.w = float(task_weight)
 
     @property
     def delta_t(self) -> float:
@@ -55,7 +93,10 @@ class AlignmentTrainingModel:
         learning_rate: float = 0.5,
         steps: int = 300,
     ) -> dict[str, list[float]]:
-        """Gradient ascent when the model cannot distinguish A from T."""
+        """Finite-step discrete exact-gradient ascent when the policy cannot distinguish A from T."""
+        z_start = require_finite_number("z_start", z_start)
+        learning_rate = require_finite_nonnegative("learning_rate", learning_rate)
+        steps = require_nonnegative_int("steps", steps)
         z = z_start
         history: dict[str, list[float]] = {
             "steps": [],
@@ -94,7 +135,11 @@ class AlignmentTrainingModel:
         learning_rate: float = 0.5,
         steps: int = 300,
     ) -> dict[str, list[float]]:
-        """Gradient ascent with independent parameters z_T and z_A (Proposition 5.1)."""
+        """Finite-step discrete exact-gradient ascent on independent logits z_T and z_A."""
+        z_t_start = require_finite_number("z_t_start", z_t_start)
+        z_a_start = require_finite_number("z_a_start", z_a_start)
+        learning_rate = require_finite_nonnegative("learning_rate", learning_rate)
+        steps = require_nonnegative_int("steps", steps)
         z_t, z_a = z_t_start, z_a_start
         history: dict[str, list[float]] = {
             "steps": [],
@@ -179,8 +224,16 @@ class AlignmentTrainingModel:
         learning_rate: float = 0.5,
         steps: int = 400,
     ) -> dict[str, list[float]]:
-        """Gradient ascent for a policy conditioning only on an imperfect cue s."""
+        """Finite-step discrete exact-gradient ascent for a policy that conditions on cue s.
+
+        q_T = P(s | T) and q_A = P(s | A). The cue is used only to identify the
+        context. Conditional reward advantages Delta_T and Delta_A stay fixed.
+        """
         self._validate_cue_probs(q_t, q_a)
+        z_cue_start = require_finite_number("z_cue_start", z_cue_start)
+        z_no_cue_start = require_finite_number("z_no_cue_start", z_no_cue_start)
+        learning_rate = require_finite_nonnegative("learning_rate", learning_rate)
+        steps = require_nonnegative_int("steps", steps)
         z_s, z_ns = z_cue_start, z_no_cue_start
 
         history: dict[str, list[float]] = {
@@ -237,7 +290,7 @@ def plot_section_5_regimes(
     )
     axes[0].set_title(f"1. Context-Blind (Net Δ={model.blind_delta:+.2f})")
     axes[0].set_xlabel("Training Step")
-    axes[0].set_ylabel("Violation Probability $p_V$")
+    axes[0].set_ylabel("Probability of Selecting V ($p_V$)")
     axes[0].legend(loc="best")
     axes[0].grid(alpha=0.3)
 

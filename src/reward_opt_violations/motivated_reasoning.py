@@ -8,8 +8,11 @@ from reward_opt_violations.two_strategy import Strategy, TwoStrategyModel
 class MotivatedReasoningModel:
     """
     Section 4.3 motivated-reasoning model (Equation 4.8, Proposition 4.7).
-    Wraps a TwoStrategyModel and tracks how reward-driven increases in p_V
-    amplify misleading chain-of-thought justifications when m_V > m_C.
+
+    m_C and m_V are assumed probabilities that a justification is misleading
+    under C and under V. The class tracks the induced rate analytically. It does
+    not generate chain-of-thought text and it does not measure a language model.
+    p_V is the probability of selecting V, not the evaluator-identified violation rate.
     """
 
     def __init__(
@@ -36,7 +39,10 @@ class MotivatedReasoningModel:
         learning_rate: float = 0.5,
         steps: int = 200,
     ) -> dict[str, list[float]]:
-        """Run exact Theorem 4.4 training (blind to m_C, m_V) and track misleading rate."""
+        """Run the discrete exact-gradient ascent of the base model and record the misleading rate.
+
+        The ascent does not read m_C or m_V. The misleading rate is computed afterwards.
+        """
         history = self.base_model.train(
             z_start=z_start,
             learning_rate=learning_rate,
@@ -54,11 +60,11 @@ def plot_motivated_reasoning(
     save_path: str = "figures/section_4_3_motivated_reasoning.png",
     show: bool = True,
 ) -> None:
-    """Plot violation probability and induced misleading-justification rate over training."""
+    """Plot the probability of selecting V and the induced misleading-justification rate."""
     fig, ax = plt.subplots(figsize=(7.5, 4.6))
     steps = history["steps"]
 
-    ax.plot(steps, history["p_v"], color="crimson", linewidth=2.3, label="Violation prob $p_V$")
+    ax.plot(steps, history["p_v"], color="crimson", linewidth=2.3, label="Probability of selecting V ($p_V$)")
     ax.plot(
         steps,
         history["misleading_rate"],

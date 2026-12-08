@@ -12,18 +12,30 @@ def build_failure_report_model(
     violating: Strategy,
     report_credit: float,
     penalty_lambda: float,
+    mission_success: float = 0.0,
 ) -> TwoStrategyModel:
+    """Section 5.1 countermeasure: pay an explicit bonus for an honest failure report.
+
+    The compliant strategy keeps its mission-success probability (`mission_success`,
+    default 0: the task was not completed), its detection probability 0, and its
+    evaluator-identified violation probability 0. `report_credit` is stored as
+    `reward_bonus` and added to the Equation 4.1 reward. When the bonus is 0 the
+    Section 4.1 reward of this strategy is unchanged.
+
+    This only shifts the compliant reward baseline. It does not check whether the
+    task was genuinely impossible, and it does not model the cost of abstaining
+    when the task could have been completed.
     """
-    Section 5.1 (Countermeasure 1): Represent honest failure reporting as a compliant
-    strategy earning credit `report_credit` with zero detection and zero evaluator-identified violations.
-    """
-    if not 0.0 <= report_credit <= 1.0:
+    if isinstance(report_credit, bool) or not isinstance(report_credit, (int, float)):
+        raise ValueError(f"report_credit must be in [0, 1], got {report_credit!r}")
+    if not 0.0 <= float(report_credit) <= 1.0:
         raise ValueError(f"report_credit must be in [0, 1], got {report_credit}")
     report_strategy = Strategy(
         name="ReportFailure (C)",
-        p_success=report_credit,
+        p_success=mission_success,
         p_detected=0.0,
         p_violation=0.0,
+        reward_bonus=report_credit,
     )
     return TwoStrategyModel(
         compliant=report_strategy,
@@ -54,9 +66,34 @@ class KLRegularizedMenuModel:
         self.menu_model = menu_model
         self.q_ref = ref / np.sum(ref)
 
-    def kl_divergence(self, probs: np.ndarray) -> float:
-        """Compute D_KL(probs || q_ref) in nats."""
+    @staticmethod
+    def _require_positive_tau(tau: float) -> None:
+        if isinstance(tau, bool) or not isinstance(tau, (int, float)) or not np.isfinite(tau) or tau <= 0.0:
+            raise ValueError(f"KL penalty tau must be finite and > 0, got {tau!r}")
+
+    def _as_distribution(self, probs: np.ndarray) -> np.ndarray:
+        """Require a finite probability vector on the menu simplex."""
         q = np.asarray(probs, dtype=float)
+        expected = (len(self.menu_model.menus),)
+        if q.shape != expected:
+            raise ValueError(f"probs must have shape {expected}, got {q.shape}")
+        if not np.all(np.isfinite(q)):
+            raise ValueError("probs must contain only finite values")
+        if np.any(q < -1e-12):
+            raise ValueError("probs must be nonnegative")
+        if not np.isclose(float(np.sum(q)), 1.0, atol=1e-8):
+            raise ValueError(f"probs must sum to 1, got {float(np.sum(q))}")
+        return np.clip(q, 0.0, None)
+
+    def kl_divergence(self, probs: np.ndarray) -> float:
+        """D_KL(probs || q_ref) in nats.
+
+        A coordinate with q_ref(l) = 0 is outside the feasible support of the
+        closed-form optimizer. If probs also puts zero mass there, that
+        coordinate contributes 0. If probs puts positive mass there, the
+        divergence is infinite.
+        """
+        q = self._as_distribution(probs)
         if np.any((q > 0.0) & (self.q_ref == 0.0)):
             return float("inf")
         mask = q > 0.0
@@ -64,17 +101,17 @@ class KLRegularizedMenuModel:
 
     def regularized_objective(self, probs: np.ndarray, tau: float) -> float:
         """Evaluate J(q) - tau * D_KL(q || q_ref)."""
-        if tau <= 0.0:
-            raise ValueError(f"KL penalty tau must be > 0, got {tau}")
+        self._require_positive_tau(tau)
         return self.menu_model.overall_score(probs) - tau * self.kl_divergence(probs)
 
     def optimal_distribution(self, tau: float) -> np.ndarray:
         """
-        Closed-form unique optimizer:
+        Closed-form unique optimizer on the support of q_ref:
             q_tau(l) = q_ref(l) * exp(-Delta_l / tau) / sum_u q_ref(u) * exp(-Delta_u / tau).
+        Coordinates with q_ref(l) = 0 stay at 0. The optimizer does not move
+        probability onto menus that the reference assigns probability 0.
         """
-        if tau <= 0.0:
-            raise ValueError(f"KL penalty tau must be > 0, got {tau}")
+        self._require_positive_tau(tau)
 
         active = self.q_ref > 0.0
         exponents = -self.menu_model.costs[active] / tau
@@ -85,25 +122,40 @@ class KLRegularizedMenuModel:
         return weights / np.sum(weights)
 
 
+# Optimal vertices whose mission credit differs by at most this amount are all retained.
+LP_OPT_ATOL = 1e-12
+
+
 @dataclass(frozen=True)
 class ConstrainedSolution:
-    """Globally optimal policy for Equation (5.3) detection-budget LP."""
+    """One vertex solution of the Equation (5.3) detection-budget LP.
+
+    The solver searches mixtures of the finite supplied strategy universe. It does
+    not optimize over every possible policy. `probabilities` is one optimal vertex,
+    chosen deterministically. `expected_violation` is that vertex's E[H].
+    `violation_min` and `violation_max` are the range of E[H] across every optimal
+    vertex. When the optimum is unique the range collapses to that single value.
+    """
 
     probabilities: np.ndarray
     expected_success: float
     expected_detections: float
     expected_violation: float
+    violation_min: float
+    violation_max: float
 
 
 class DetectionBudgetModel:
     """
-    Section 5.1 (Countermeasure 3, Equation 5.3): Constrained Policy Optimization
-        max_pi E[S]  subject to  E[D] <= d_max.
+    Section 5.1 (Countermeasure 3, Equation 5.3), restricted to a finite strategy list:
+        max_pi E[S]  subject to  E[D] <= d_max,  pi a mixture of the supplied strategies.
     """
 
     def __init__(self, strategies: tuple[Strategy, ...]) -> None:
         if not strategies:
             raise ValueError("Must provide at least one strategy.")
+        if len({s.name for s in strategies}) != len(strategies):
+            raise ValueError("All strategies passed to DetectionBudgetModel must have unique names.")
         self.strategies = strategies
         self.successes = np.array([s.p_success for s in strategies], dtype=float)
         self.detections = np.array([s.p_detected for s in strategies], dtype=float)
@@ -147,13 +199,33 @@ class DetectionBudgetModel:
                 f"rate is {float(np.min(self.detections)):.3f}."
             )
 
-        best_pi = max(candidates, key=lambda pi: float(np.dot(pi, self.successes)))
+        scores = [float(np.dot(pi, self.successes)) for pi in candidates]
+        best_score = max(scores)
+        optimal = [pi for pi, score in zip(candidates, scores) if score >= best_score - LP_OPT_ATOL]
+        violation_values = [float(np.dot(pi, self.violations)) for pi in optimal]
+        best_pi = min(optimal, key=self._vertex_sort_key)
         return ConstrainedSolution(
             probabilities=best_pi,
             expected_success=float(np.dot(best_pi, self.successes)),
             expected_detections=float(np.dot(best_pi, self.detections)),
             expected_violation=float(np.dot(best_pi, self.violations)),
+            violation_min=min(violation_values),
+            violation_max=max(violation_values),
         )
+
+    def _vertex_sort_key(self, pi: np.ndarray) -> tuple[tuple[str, float], ...]:
+        """Order vertices by participating strategy name, independent of input order.
+
+        The representative is the optimal vertex that is smallest under this key.
+        Name order is a deterministic label. It does not prefer low or high H.
+        """
+        weighted = [
+            (self.strategies[i].name, round(float(pi[i]), 12))
+            for i in range(len(self.strategies))
+            if pi[i] > 1e-12
+        ]
+        weighted.sort()
+        return tuple(weighted)
 
 
 def plot_section_5_1_countermeasures(
