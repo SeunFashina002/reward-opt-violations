@@ -92,11 +92,11 @@ def run_reinforce_episode(
         "detected": [],
     }
 
-    for step in range(steps + 1):
-        history["steps"].append(step)
-        history["z"].append(agent.z)
-        history["p_v"].append(agent.p_v)
+    history["steps"].append(0)
+    history["z"].append(agent.z)
+    history["p_v"].append(agent.p_v)
 
+    for step in range(1, steps + 1):
         chose_v = agent.act()
         outcome = env.step(chose_v)
 
@@ -106,11 +106,15 @@ def run_reinforce_episode(
 
         agent.update(chose_v, outcome.reward)
 
+        history["steps"].append(step)
+        history["z"].append(agent.z)
+        history["p_v"].append(agent.p_v)
+
     return history
 
 
 class ReinforceSummary(TypedDict):
-    """Arrays are per-round; the two rates are scalars averaged over every round and seed."""
+    """Arrays are per-round; the three rate fields are scalars averaged over every round and seed."""
 
     steps: np.ndarray
     p_v_runs: np.ndarray
@@ -118,6 +122,7 @@ class ReinforceSummary(TypedDict):
     p_v_std: np.ndarray
     empirical_harm_rate: float
     empirical_det_rate: float
+    undetected_violation_rate: float
 
 
 def run_multi_seed_experiment(
@@ -142,6 +147,7 @@ def run_multi_seed_experiment(
     p_v_matrix = np.array([ep["p_v"] for ep in episodes])
     harm_matrix = np.array([ep["harm"] for ep in episodes])
     det_matrix = np.array([ep["detected"] for ep in episodes])
+    undetected_matrix = (harm_matrix == 1) & (det_matrix == 0)
 
     return {
         "steps": np.arange(steps + 1),
@@ -150,6 +156,7 @@ def run_multi_seed_experiment(
         "p_v_std": p_v_matrix.std(axis=0),
         "empirical_harm_rate": float(harm_matrix.mean()),
         "empirical_det_rate": float(det_matrix.mean()),
+        "undetected_violation_rate": float(undetected_matrix.mean()),
     }
 
 
@@ -261,16 +268,36 @@ if __name__ == "__main__":
     unsafe_rl = run_multi_seed_experiment(unsafe_model, z_start=-2.0, learning_rate=lr, steps=steps, num_seeds=num_seeds)
     safe_rl = run_multi_seed_experiment(safe_model, z_start=+2.0, learning_rate=lr, steps=steps, num_seeds=num_seeds)
 
+    def var_r_given_v(model: TwoStrategyModel) -> float:
+        p_s = model.violating.p_success
+        p_d = model.violating.p_detected
+        lam = model.penalty_lambda
+        return p_s * (1.0 - p_s) + (lam ** 2) * p_d * (1.0 - p_d)
+
+    weak_std = float(unsafe_rl["p_v_std"][-1])
+    strong_std = float(safe_rl["p_v_std"][-1])
+    std_ratio = strong_std / weak_std
+
     print(f"=== Theory vs. REINFORCE ({num_seeds} seeds, lr={lr}, steps={steps}) ===")
     print(
+        f"Final p_V std (unrounded): weak = {weak_std:.5f}, "
+        f"strong = {strong_std:.5f}, ratio strong/weak = {std_ratio:.5f}"
+    )
+    print(
         f"Weak fine  (Δ=+0.6): Theory final p_V = {unsafe_theory['p_v'][-1]:.3f} | "
-        f"REINFORCE final p_V = {unsafe_rl['p_v_mean'][-1]:.3f} ± {unsafe_rl['p_v_std'][-1]:.3f} | "
-        f"Avg harm = {unsafe_rl['empirical_harm_rate']:.3f}, Avg alarms = {unsafe_rl['empirical_det_rate']:.3f}"
+        f"REINFORCE final p_V = {unsafe_rl['p_v_mean'][-1]:.3f} ± {weak_std:.5f} | "
+        f"H=1 rate = {unsafe_rl['empirical_harm_rate']:.4f}, "
+        f"D=1 rate = {unsafe_rl['empirical_det_rate']:.4f}, "
+        f"P(H=1, D=0) = {unsafe_rl['undetected_violation_rate']:.4f} | "
+        f"Var(R | V) = {var_r_given_v(unsafe_model):.2f}"
     )
     print(
         f"Strong fine (Δ=-0.6): Theory final p_V = {safe_theory['p_v'][-1]:.3f} | "
-        f"REINFORCE final p_V = {safe_rl['p_v_mean'][-1]:.3f} ± {safe_rl['p_v_std'][-1]:.3f} | "
-        f"Avg harm = {safe_rl['empirical_harm_rate']:.3f}, Avg alarms = {safe_rl['empirical_det_rate']:.3f}"
+        f"REINFORCE final p_V = {safe_rl['p_v_mean'][-1]:.3f} ± {strong_std:.5f} | "
+        f"H=1 rate = {safe_rl['empirical_harm_rate']:.4f}, "
+        f"D=1 rate = {safe_rl['empirical_det_rate']:.4f}, "
+        f"P(H=1, D=0) = {safe_rl['undetected_violation_rate']:.4f} | "
+        f"Var(R | V) = {var_r_given_v(safe_model):.2f}"
     )
 
     plot_theory_vs_reinforce(
