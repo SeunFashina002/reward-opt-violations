@@ -1,4 +1,4 @@
-"""Verified implementations of the Section 4.1–5.1 incentive-analysis models."""
+"""Test-backed implementations of the Section 4.1–5.1 incentive-analysis models."""
 
 from reward_opt_violations.alignment_countermeasure import AlignmentTrainingModel
 from reward_opt_violations.countermeasures import DetectionBudgetModel, KLRegularizedMenuModel

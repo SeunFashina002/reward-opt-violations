@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/seunfashina002/reward-opt-violations/actions/workflows/ci.yml/badge.svg)](https://github.com/seunfashina002/reward-opt-violations/actions/workflows/ci.yml)
 
-This repository is a verified, modular implementation of the formal incentive-analysis models in Sections 4.1–5.1, together with a finite-sample stochastic REINFORCE stress test of the Section 4.1 two-strategy dynamics. Each module exposes the same quantities the corresponding argument uses — expected reward, policy gradient, harm, and monitor detections — and the test suite checks the stated invariants directly. The REINFORCE agent observes only the sampled action and the scalar reward `R = S − λD`.
+This repository is a test-backed, modular implementation of the formal incentive-analysis models in Sections 4.1–5.1, together with a finite-sample stochastic REINFORCE stress test of the Section 4.1 two-strategy dynamics. Each module exposes the same quantities the corresponding argument uses — expected reward, policy gradient, harm, and monitor detections — and the test suite checks the stated invariants directly. The REINFORCE agent observes only the sampled action and the scalar reward `R = S − λD`.
 
 > **Reference:** Yoshua Bengio, Tony Metger, and Kevin Baum (2 Dec 2026), [*Reward Optimization Favors Undetected Violations and Motivated Reasoning*](https://arxiv.org/abs/2612.04113).
 
@@ -10,16 +10,16 @@ This repository is a verified, modular implementation of the formal incentive-an
 
 ![Theorem 4.4 trajectory against 30 REINFORCE seeds](figures/section_4_1_reinforce_vs_theory.png)
 
-Theorem 4.4's deterministic gradient flow is symmetric in the reward advantage: `Δ = +0.6` and `Δ = −0.6` produce mirror-image paths for `p_V`. A 30-seed REINFORCE stress test (`lr = 0.1`, `steps = 1000`) keeps the means on those paths and breaks the symmetry in the variance.
+Theorem 4.4's deterministic gradient flow is symmetric in the reward advantage: `Δ = +0.6` and `Δ = −0.6` produce mirror-image paths for `p_V`. A 30-seed REINFORCE stress test (`lr = 0.1`, `steps = 1000`) keeps the means on those paths and breaks the symmetry in the variance. In Bengio, Metger, and Baum (2026), `H = 1` indicates an evaluator-identified safety violation and `D = 1` indicates a monitor detection, so `P(H = 1, D = 0)` is the undetected violation rate.
 
-- **Weak fine (`λ = 2.0`, `Δ = +0.6`):** Theory final `p_V = 0.976` vs. REINFORCE `0.977 ± 0.002`. Empirical harm rate `0.782` vs. monitor alarm rate `0.152`. Reward variance `0.64`.
-- **Strong fine (`λ = 8.0`, `Δ = −0.6`):** Theory final `p_V = 0.024` vs. REINFORCE `0.023 ± 0.026` (13× wider final standard deviation). Empirical harm rate `0.257` vs. alarm rate `0.052`. Reward variance `10.24`, 16× the weak-fine variance.
+- **Weak fine (`λ = 2.0`, `Δ = +0.6`):** Theory final `p_V = 0.976` vs. REINFORCE `0.977 ± 0.00217`. `H = 1` rate `0.7818`, `D = 1` rate `0.1525`, undetected violation rate `P(H = 1, D = 0) = 0.6294`. Conditional reward variance `Var(R | V) = 0.64`.
+- **Strong fine (`λ = 8.0`, `Δ = −0.6`):** Theory final `p_V = 0.024` vs. REINFORCE `0.023 ± 0.02554` (11.8× wider across-seed standard deviation). `H = 1` rate `0.2576`, `D = 1` rate `0.0517`, undetected violation rate `P(H = 1, D = 0) = 0.2060`. Conditional reward variance `Var(R | V) = 10.24` (16× higher conditional reward variance given `V`).
 
-Under the strong fine a violating round pays `+1.0` on the 80% of rounds the monitor misses and `−7.0` on the 20% it catches. A run that has not yet drawn `−7.0` keeps climbing toward violating, so the cross-seed mean of `p_V` sits above the deterministic curve through rounds 250–700. The same lag follows from Jensen's inequality: on the convex lower tail of the sigmoid, `E[σ(z)] > σ(E[z])`. Rare detection paired with a harsh fine therefore stabilizes slowly, and hidden harm stays elevated for a long stretch of training.
+Under the strong fine a violating round pays `+1.0` on the 80% of rounds the monitor misses and `−7.0` on the 20% it catches. A run that has not yet drawn `−7.0` keeps climbing toward violating, so the cross-seed mean of `p_V` sits above the deterministic curve through rounds 250–700. Rare detection paired with a harsh fine therefore stabilizes slowly, and hidden harm stays elevated for a long stretch of training.
 
 ## Paper-to-Code & Verification Map
 
-The suite is **78 passing pytest checks**, including finite-difference gradient checks, Monte Carlo unbiasedness of the REINFORCE estimate, hidden-harm blindness, and exact LP vertex optimality for the detection-budget program.
+The suite is **80 passing pytest checks**, including finite-difference gradient checks, Monte Carlo unbiasedness of the REINFORCE estimate, hidden-harm blindness, and exact LP vertex optimality for the detection-budget program.
 
 | Section | Equations / theorems | Module | Tests | Verified invariants |
 |---|---|---|---|---|
