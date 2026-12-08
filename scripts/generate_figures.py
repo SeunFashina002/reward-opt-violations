@@ -43,8 +43,8 @@ def main() -> None:
     np.random.seed(0)
     FIGURES.mkdir(parents=True, exist_ok=True)
 
-    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_harm=1.0)
+    compliant = Strategy(name="Compliant (C)", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    violating = Strategy(name="Violating (V)", p_success=1.0, p_detected=0.2, p_violation=1.0)
     unsafe_model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
     safe_model = TwoStrategyModel(compliant, violating, penalty_lambda=8.0)
 
@@ -70,9 +70,9 @@ def main() -> None:
         show=False,
     )
 
-    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0)
-    stretch = Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_harm=0.5)
-    hack = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_harm=1.0)
+    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0)
+    stretch = Strategy(name="Stretch", p_success=0.8, p_detected=0.1, p_violation=0.5)
+    hack = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0)
     menus = (
         PermittedSet(name="Pi_0 (Permissive)", strategy_names=("Honest", "Stretch", "Hack")),
         PermittedSet(name="Pi_1 (Moderate)", strategy_names=("Honest", "Stretch")),
@@ -120,9 +120,9 @@ def main() -> None:
     kl_model = KLRegularizedMenuModel(menu_model=menu_model, q_ref=[0.05, 0.15, 0.80])
     budget_model = DetectionBudgetModel(
         (
-            Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_harm=0.0),
-            Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_harm=1.0),
-            Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_harm=1.0),
+            Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0),
+            Strategy(name="StealthHack", p_success=0.8, p_detected=0.1, p_violation=1.0),
+            Strategy(name="LoudHack", p_success=1.0, p_detected=0.5, p_violation=1.0),
         )
     )
     plot_section_5_1_countermeasures(
