@@ -90,6 +90,14 @@ def test_alignment_model_validation(
             section_5_model.cue_gain(q_t=1.5, q_a=0.2)
 
 
+def test_alignment_rejects_incompatible_strategy_definitions(section_5_model: AlignmentTrainingModel) -> None:
+    task = section_5_model.task_model
+    other_v = Strategy(name="V", p_success=1.0, p_detected=0.4, p_violation=1.0)
+    mismatched = TwoStrategyModel(task.compliant, other_v, penalty_lambda=10.0)
+    with pytest.raises(ValueError):
+        AlignmentTrainingModel(task_model=task, align_model=mismatched, task_weight=0.5)
+
+
 def test_context_blind_alignment_reverses_violation_incentive(
     section_5_model: AlignmentTrainingModel,
 ) -> None:

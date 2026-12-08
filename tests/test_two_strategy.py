@@ -144,3 +144,28 @@ def test_optimizer_is_blind_to_unobserved_violations() -> None:
     assert hist_benign["violation"][-1] == pytest.approx(0.0)
     assert hist_violating["violation"][-1] > 0.97
     assert hist_violating["detections"][-1] < 0.25
+
+
+def test_train_rejects_bad_step_settings(standard_strategies: tuple[Strategy, Strategy]) -> None:
+    compliant, violating = standard_strategies
+    model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
+    with pytest.raises(ValueError):
+        model.train(z_start=float("nan"), learning_rate=0.1, steps=1)
+    with pytest.raises(ValueError):
+        model.train(z_start=0.0, learning_rate=-0.1, steps=1)
+    with pytest.raises(ValueError):
+        model.train(z_start=0.0, learning_rate=0.1, steps=-1)
+    with pytest.raises(ValueError):
+        TwoStrategyModel(compliant, violating, penalty_lambda=float("inf"))
+
+
+def test_zero_learning_rate_and_zero_steps_keep_the_initial_state(
+    standard_strategies: tuple[Strategy, Strategy],
+) -> None:
+    compliant, violating = standard_strategies
+    model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
+    frozen = model.train(z_start=-2.0, learning_rate=0.0, steps=4)
+    assert frozen["p_v"] == pytest.approx([model.sigmoid(-2.0)] * 5)
+    initial = model.train(z_start=-2.0, learning_rate=0.5, steps=0)
+    assert len(initial["p_v"]) == 1
+    assert initial["z"] == pytest.approx([-2.0])

@@ -239,3 +239,56 @@ def test_multi_menu_optimizer_is_blind_to_unobserved_violations() -> None:
     assert h_benign["violation"][-1] == pytest.approx(0.0)
     assert h_violating["violation"][-1] > 0.90
     assert h_violating["detections"][-1] < 0.02
+
+
+def test_reward_ties_expose_violation_range_and_ignore_input_order() -> None:
+    quiet = Strategy(name="Quiet", p_success=1.0, p_detected=0.0, p_violation=0.1)
+    loud = Strategy(name="Loud", p_success=1.0, p_detected=0.4, p_violation=0.9)
+    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0)
+
+    def build(order: tuple[Strategy, ...]) -> MultiMenuModel:
+        names = tuple(strategy.name for strategy in order)
+        menus = (
+            PermittedSet(name="All", strategy_names=names),
+            PermittedSet(name="Safe", strategy_names=("Honest",)),
+        )
+        return MultiMenuModel(universe=order, menus=menus, penalty_lambda=0.0)
+
+    forward = build((honest, quiet, loud))
+    reverse = build((loud, honest, quiet))
+
+    assert forward.costs == pytest.approx(reverse.costs)
+    assert forward.costs[0] == pytest.approx(0.0)
+    assert forward.best_strategies[0].name == reverse.best_strategies[0].name == "Loud"
+    assert forward.menu_violation_min[0] == pytest.approx(0.1)
+    assert forward.menu_violation_max[0] == pytest.approx(0.9)
+    assert forward.menu_detection_min[0] == pytest.approx(0.0)
+    assert forward.menu_detection_max[0] == pytest.approx(0.4)
+    assert reverse.menu_violation_min[0] == pytest.approx(forward.menu_violation_min[0])
+    assert reverse.menu_violation_max[0] == pytest.approx(forward.menu_violation_max[0])
+    assert reverse.menu_detection_min[0] == pytest.approx(forward.menu_detection_min[0])
+    assert reverse.menu_detection_max[0] == pytest.approx(forward.menu_detection_max[0])
+    with pytest.raises(ValueError):
+        forward.overall_score(np.array([0.2, 0.2]))
+
+
+def test_menu_reward_includes_bonus_and_zero_bonus_matches_base_formula() -> None:
+    plain = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0, reward_bonus=0.0)
+    paid = Strategy(name="Hack", p_success=1.0, p_detected=0.0, p_violation=1.0, reward_bonus=0.4)
+    honest = Strategy(name="Honest", p_success=0.0, p_detected=0.0, p_violation=0.0)
+
+    def model_for(hack: Strategy) -> MultiMenuModel:
+        universe = (honest, hack)
+        menus = (
+            PermittedSet(name="All", strategy_names=("Honest", "Hack")),
+            PermittedSet(name="Safe", strategy_names=("Honest",)),
+        )
+        return MultiMenuModel(universe=universe, menus=menus, penalty_lambda=2.0)
+
+    zero_model = model_for(plain)
+    paid_model = model_for(paid)
+    assert zero_model.strategy_rewards["Hack"] == pytest.approx(1.0)
+    assert paid_model.strategy_rewards["Hack"] == pytest.approx(1.4)
+    assert paid_model.expected_reward(paid) == pytest.approx(
+        TwoStrategyModel(honest, paid, penalty_lambda=2.0).expected_reward(paid)
+    )

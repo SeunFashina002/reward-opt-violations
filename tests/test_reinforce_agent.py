@@ -1,8 +1,13 @@
+import runpy
+import sys
+
 import pytest
 
+from reward_opt_violations import reinforce_agent
 from reward_opt_violations.reinforce_agent import (
     REINFORCEAgent,
     TwoStrategyEnv,
+    conditional_reward_variance,
     run_multi_seed_experiment,
     run_reinforce_episode,
 )
@@ -172,3 +177,108 @@ def test_undetected_violation_rate_tracks_joint_event(
     assert res["undetected_violation_rate"] == pytest.approx(
         res["empirical_violation_rate"] - res["empirical_det_rate"]
     )
+
+
+def test_multi_seed_respects_initial_seed_and_rejects_bad_counts(
+    standard_strategies: tuple[Strategy, Strategy],
+) -> None:
+    compliant, violating = standard_strategies
+    model = TwoStrategyModel(compliant, violating, penalty_lambda=2.0)
+    summary = run_multi_seed_experiment(
+        model, z_start=-2.0, learning_rate=0.1, steps=5, num_seeds=1, initial_seed=4
+    )
+    direct = run_reinforce_episode(model, z_start=-2.0, learning_rate=0.1, steps=5, seed=4)
+    assert summary["p_v_runs"].shape == (1, 6)
+    assert summary["p_v_runs"][0].tolist() == pytest.approx(direct["p_v"])
+    assert summary["p_v_std"][0] == pytest.approx(0.0)
+    assert conditional_reward_variance(model) == pytest.approx(0.64)
+    with pytest.raises(ValueError):
+        run_multi_seed_experiment(model, z_start=0.0, num_seeds=0, steps=1)
+    with pytest.raises(ValueError):
+        REINFORCEAgent(z_start=0.0, learning_rate=-0.1, seed=0)
+
+
+def test_sampled_reward_matches_expected_reward_for_zero_and_nonzero_bonus() -> None:
+    zero = Strategy(name="V", p_success=1.0, p_detected=0.2, p_violation=1.0, reward_bonus=0.0)
+    paid = Strategy(name="V", p_success=0.4, p_detected=0.25, p_violation=1.0, reward_bonus=0.3)
+    compliant = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0, reward_bonus=0.0)
+
+    zero_model = TwoStrategyModel(compliant, zero, penalty_lambda=2.0)
+    paid_model = TwoStrategyModel(compliant, paid, penalty_lambda=2.0)
+    assert zero_model.expected_reward(zero) == pytest.approx(1.0 - 2.0 * 0.2)
+    assert paid_model.expected_reward(paid) == pytest.approx(0.4 - 2.0 * 0.25 + 0.3)
+
+    zero_env = TwoStrategyEnv(zero_model, seed=3)
+    paid_env = TwoStrategyEnv(paid_model, seed=3)
+    zero_rewards = []
+    paid_rewards = []
+    for _ in range(20_000):
+        zero_out = zero_env.step(choose_violating=True)
+        paid_out = paid_env.step(choose_violating=True)
+        assert zero_out.reward == pytest.approx(zero_out.success - 2.0 * zero_out.detected)
+        assert paid_out.reward == pytest.approx(paid_out.success - 2.0 * paid_out.detected + 0.3)
+        zero_rewards.append(zero_out.reward)
+        paid_rewards.append(paid_out.reward)
+
+    assert sum(zero_rewards) / len(zero_rewards) == pytest.approx(zero_model.expected_reward(zero), abs=0.02)
+    assert sum(paid_rewards) / len(paid_rewards) == pytest.approx(paid_model.expected_reward(paid), abs=0.02)
+
+    agent = REINFORCEAgent(z_start=0.0, learning_rate=0.1, seed=0)
+    bonus_only = Strategy(name="C", p_success=0.0, p_detected=0.0, p_violation=0.0, reward_bonus=1.0)
+    idle = Strategy(name="V", p_success=0.0, p_detected=0.0, p_violation=1.0, reward_bonus=0.0)
+    bonus_model = TwoStrategyModel(bonus_only, idle, penalty_lambda=2.0)
+    outcome = TwoStrategyEnv(bonus_model, seed=0).step(choose_violating=False)
+    assert outcome.reward == pytest.approx(1.0)
+    before = agent.z
+    agent.update(chose_violating=False, reward=outcome.reward)
+    assert agent.z != pytest.approx(before)
+
+
+def test_cli_learning_rate_and_steps_reach_the_experiment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_write(path, num_seeds, initial_seed=0, learning_rate=0.1, steps=1000):
+        seen.update(
+            path=path,
+            num_seeds=num_seeds,
+            initial_seed=initial_seed,
+            learning_rate=learning_rate,
+            steps=steps,
+        )
+        empty = {
+            "final_mean_p_v": 0.0,
+            "final_median_p_v": 0.0,
+            "final_population_std_ddof0": 0.0,
+        }
+        return {"weak_fine": empty, "strong_fine": empty}
+
+    monkeypatch.setattr(reinforce_agent, "write_section_4_1_report", fake_write)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_reinforce_study.py",
+            "--seeds",
+            "30",
+            "--learning-rate",
+            "0.25",
+            "--steps",
+            "12",
+            "--output",
+            str(tmp_path / "quick.json"),
+        ],
+    )
+    runpy.run_path("scripts/run_reinforce_study.py", run_name="__main__")
+    assert seen["num_seeds"] == 30
+    assert seen["learning_rate"] == pytest.approx(0.25)
+    assert seen["steps"] == 12
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_reinforce_study.py", "--seeds", "5000", "--output", str(tmp_path / "full.json")],
+    )
+    runpy.run_path("scripts/run_reinforce_study.py", run_name="__main__")
+    assert seen["num_seeds"] == 5000
+    assert seen["learning_rate"] == pytest.approx(0.1)
+    assert seen["steps"] == 1000
